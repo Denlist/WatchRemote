@@ -1,9 +1,10 @@
 package cn.wearbbs.watchremote;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -11,36 +12,18 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONObject;
-
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
 /**
- * 手表端遥控器：通过 HTTP 调 netease-phone-bridge 桥接服务，
- * 实现对手机的 切歌 / 暂停 / 收藏，并显示手机当前播放的歌。
+ * 手表端遥控器（BLE 版）：通过蓝牙 BLE 连接手机端 App，
+ * 实现对手机上网易云的 切歌 / 暂停 / 收藏。
  *
- * 使用前：把 BRIDGE_BASE 改成跑 server.mjs 那台机器的内网地址。
- *
- * 说明：本 Activity 继承原生 android.app.Activity（不依赖 AppCompat 主题），
- * 兼容各种手表 ROM，避免 Theme.AppCompat 启动崩溃。
+ * 继承原生 android.app.Activity（不依赖 AppCompat 主题），兼容手表 ROM。
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements BleClient.Listener {
+    private static final int REQ_PERM = 200;
 
-    // ======== 改成你的桥接服务地址 ========
-    private static final String BRIDGE_BASE = "http://192.168.1.50:8770";
-    private static final String TOKEN = ""; // 桥接开了 TOKEN 就填这里
-
-    private final ExecutorService pool = Executors.newSingleThreadExecutor();
-    private final Handler ui = new Handler(Looper.getMainLooper());
-
-    private TextView status;
+    private BleClient ble;
     private TextView nowPlaying;
-    private String currentSongId = "";
+    private TextView status;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,12 +32,12 @@ public class MainActivity extends Activity {
         ScrollView sc = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(20, 20, 20, 20);
+        root.setPadding(16, 16, 16, 16);
         sc.addView(root);
 
         nowPlaying = new TextView(this);
         nowPlaying.setTextSize(13);
-        nowPlaying.setText("正在连接手机...");
+        nowPlaying.setText("未连接手机\n点下面按钮连接");
         root.addView(nowPlaying);
 
         status = new TextView(this);
@@ -62,14 +45,17 @@ public class MainActivity extends Activity {
         status.setText("");
         root.addView(status);
 
-        root.addView(button("上一首", () -> cmd("prev")));
-        root.addView(button("播放 / 暂停", () -> cmd("playpause")));
-        root.addView(button("下一首", () -> cmd("next")));
-        root.addView(button("♥ 收藏当前", this::likeCurrent));
-        root.addView(button("刷新", this::fetchNowPlaying));
+        root.addView(button("连接手机 (蓝牙)", this::connectBle));
+        root.addView(button("上一首", () -> send(BleProtocol.CMD_PREV)));
+        root.addView(button("播放 / 暂停", () -> send(BleProtocol.CMD_PLAYPAUSE)));
+        root.addView(button("下一首", () -> send(BleProtocol.CMD_NEXT)));
+        root.addView(button("♥ 收藏当前", () -> send(BleProtocol.CMD_LIKE)));
+        root.addView(button("刷新状态", () -> send(BleProtocol.CMD_STATUS)));
 
         setContentView(sc);
-        fetchNowPlaying();
+
+        ble = new BleClient(this, this);
+        requestRuntimePerms();
     }
 
     private Button button(String text, Runnable onClick) {
@@ -77,93 +63,94 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setAllCaps(false);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 120);
-        p.setMargins(0, 8, 0, 8);
+                ViewGroup.LayoutParams.MATCH_PARENT, 110);
+        p.setMargins(0, 6, 0, 6);
         b.setLayoutParams(p);
         b.setOnClickListener(v -> onClick.run());
         return b;
     }
 
-    private void cmd(String action) {
-        status.setText("→ " + action);
-        pool.execute(() -> {
-            String r = httpGet("/cmd?action=" + action + tokenParam());
-            ui.post(() -> status.setText(r));
-        });
+    private void requestRuntimePerms() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN
+                }, REQ_PERM);
+            }
+        }
     }
 
-    private void likeCurrent() {
-        if (currentSongId.isEmpty()) {
-            Toast.makeText(this, "还没拿到当前歌曲", Toast.LENGTH_SHORT).show();
-            fetchNowPlaying();
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM) {
+            boolean ok = true;
+            for (int r : grantResults) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
+            if (!ok) Toast.makeText(this, "需要蓝牙权限才能连接手机", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void connectBle() {
+        if (!ble.isBleSupported()) {
+            Toast.makeText(this, "此手表不支持 BLE", Toast.LENGTH_LONG).show();
             return;
         }
-        status.setText("收藏中...");
-        final String id = currentSongId;
-        pool.execute(() -> {
-            String r = httpGet("/cmd?action=like&like=true&songId=" + id + tokenParam());
-            ui.post(() -> status.setText(r));
-        });
+        status.setText("扫描中…");
+        nowPlaying.setText("正在寻找手机…\n（手机端服务需已启动）");
+        ble.start();
     }
 
-    private void fetchNowPlaying() {
-        pool.execute(() -> {
-            String raw = httpGetRaw("/nowplaying" + tokenParam());
-            String title = "(未知)", artist = "", id = "";
-            try {
-                JSONObject o = new JSONObject(raw);
-                if (o.has("songId")) id = o.optString("songId", "");
-                if (o.has("name")) title = o.optString("name", title);
-                if (o.has("artists")) artist = o.optString("artists", "");
-                if (o.has("error")) title = "未拿到：" + o.optString("error");
-            } catch (Exception e) {
-                title = blank(raw);
-            }
-            final String ft = title, fa = artist, fid = id;
-            ui.post(() -> {
-                currentSongId = fid;
-                nowPlaying.setText(fa.isEmpty() ? ft : ft + "\n" + fa);
-            });
-        });
-    }
-
-    private String blank(String s) { return s == null || s.trim().isEmpty() ? "(空)" : s.trim(); }
-
-    private String tokenParam() {
-        return (TOKEN == null || TOKEN.isEmpty()) ? "" : "&token=" + TOKEN;
-    }
-
-    private String httpGet(String path) {
-        String r = httpGetRaw(path);
-        return r.length() > 300 ? r.substring(0, 300) + "..." : r;
-    }
-
-    private String httpGetRaw(String path) {
-        HttpURLConnection c = null;
-        try {
-            URL url = new URL(BRIDGE_BASE + path);
-            c = (HttpURLConnection) url.openConnection();
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(6000);
-            c.setRequestMethod("GET");
-            int code = c.getResponseCode();
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(
-                    code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream()))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            return "{\"error\":\"" + e.getMessage() + "\"}";
-        } finally {
-            if (c != null) c.disconnect();
+    private void send(String cmd) {
+        if (!ble.isConnected()) {
+            Toast.makeText(this, "还没连上手机，先点“连接手机”", Toast.LENGTH_SHORT).show();
+            return;
         }
+        ble.send(cmd);
+    }
+
+    // ===== BleClient.Listener =====
+    @Override
+    public void onState(String state) {
+        status.setText("状态: " + state);
+        if ("CONNECTED".equals(state) || "READY".equals(state)) {
+            nowPlaying.setText("已连接手机 ✓");
+            // 连上后请求一次状态
+            ble.send(BleProtocol.CMD_STATUS);
+        } else if ("DISCONNECTED".equals(state)) {
+            nowPlaying.setText("连接已断开\n正在重连…");
+        } else if ("SCANNING".equals(state)) {
+            nowPlaying.setText("正在寻找手机…");
+        }
+    }
+
+    @Override
+    public void onStatus(String payload) {
+        // 手机回传格式：STATE|title|artist 或 "OK .../ERR ..."
+        if (payload == null) return;
+        String[] parts = payload.split("\\|", -1);
+        if (parts.length >= 3) {
+            String st = parts[0];
+            String title = parts[1].isEmpty() ? "(未知歌曲)" : parts[1];
+            String artist = parts[2];
+            String icon = "PLAYING".equals(st) ? "▶ " : ("PAUSED".equals(st) ? "⏸ " : "");
+            nowPlaying.setText(icon + title + (artist.isEmpty() ? "" : "\n" + artist));
+            status.setText("已连接手机 ✓");
+        } else {
+            status.setText(payload);
+        }
+    }
+
+    @Override
+    public void onLog(String msg) {
+        // 调试日志放小字状态行，避免刷屏
+        // status.setText(msg);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        pool.shutdownNow();
+        if (ble != null) ble.close();
     }
 }

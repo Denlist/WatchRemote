@@ -10,8 +10,8 @@ android {
         applicationId "cn.wearbbs.watchremote"
         minSdk 26          // Wear OS 3 / OPPO Watch 等安卓表通常 >=26
         targetSdk 34
-        versionCode 2
-        versionName "1.1"
+        versionCode 3
+        versionName "2.0-ble"
     }
 
     // 用工程自带的 debug.keystore 签名，保证换机构建安装一致
