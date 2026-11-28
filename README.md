@@ -1,19 +1,24 @@
-# 网易云遥控 · 手表端 APK（Wear OS / 安卓表）
+# 网易云遥控 · 手表端 APK（BLE 版）
 
-配套后端：`../netease-phone-bridge`（server.mjs）。
+配套手机端 App：`WatchRemotePhone`（BLE GATT Server / 内应）。
 
 ## 一、这个 App 做什么
-手表上的 5 个按钮 → HTTP 调用桥接服务 → 控制**手机**上的网易云 App：
-- 上一首 / 播放暂停 / 下一首（adbd 媒体键）
-- ♥ 收藏当前歌曲（走 NeteaseCloudMusicApi /like，账号级收藏）
+手表上的按钮 → **蓝牙 BLE** 连接手机端 App → 控制手机上的网易云：
+- 上一首 / 播放暂停 / 下一首
+- ♥ 收藏当前歌曲
 - 显示手机当前播放的歌名/歌手
 
-## 二、改成你自己的地址（必做）
-打开 `app/src/main/java/cn/wearbbs/watchremote/MainActivity.java` 顶部：
-```java
-private static final String BRIDGE_BASE = "http://192.168.1.50:8770"; // 改成跑 server.mjs 那台机器的内网 IP
-private static final String TOKEN = "";                               // 桥接开了 TOKEN 就填
+**不用 WiFi、不用开热点**，手表默认蓝牙连手机即可，适合出门在外使用。
+
+## 二、通信架构
 ```
+手表 App(本工程) ──BLE(GATT Client)──► 手机端 App(GATT Server) ──► 网易云
+                                                                切歌: MediaSession
+                                                                收藏: NeteaseCloudMusicApi /like
+```
+- 手表是 GATT **Client（中心/发起方）**，点「连接手机」扫描手机端广播并自动连接。
+- 两端 UUID / 指令字必须完全一致（见各自 `BleProtocol.java`）。
+- 收藏依赖手机端 App 配置的 API 地址和 cookie。
 
 ## 三、如何编译出 APK
 
@@ -22,42 +27,35 @@ private static final String TOKEN = "";                               // 桥接�
 ### 方式 0：GitHub Actions 云端出包（最省事，完全不用本地环境）
 把整个 `WatchRemote` 推到 GitHub，`.github/workflows/build-apk.yml` 会自动用云端 SDK 编译；
 去仓库 Actions → 最新一次运行 → 下载 artifact `WatchRemote-debug-apk` 即得 APK。
-（也可在 Actions 页面点 Run workflow 手动触发。）
 
-### 方式 1：Android Studio（本机开发最省事）
-1. Android Studio → Open → 选本目录 `WatchRemote`
-2. 等待 Gradle Sync（会自动下 SDK/依赖，需联网）
-3. 菜单 Build → Build Bundle(s)/APK(s) → Build APK(s)
+### 方式 1：Android Studio
+1. Android Studio → Open → 选本目录
+2. 等待 Gradle Sync
+3. Build → Build Bundle(s)/APK(s) → Build APK(s)
 4. 产物：`app/build/outputs/apk/debug/app-debug.apk`
 
 ### 方式 2：命令行（需先装 Android SDK + 配好 local.properties）
 ```bash
-# 在 WatchRemote 目录
-# 首次：确保 local.properties 里有 sdk.dir
 echo "sdk.dir=C:\\Users\\你的用户名\\AppData\\Local\\Android\\Sdk" > local.properties
-
-# wrapper 已在工程内，直接编译（首次会自动下 gradle-8.7，需联网）
 ./gradlew assembleDebug        # Windows: .\gradlew.bat assembleDebug
 ```
-产物同上：`app/build/outputs/apk/debug/app-debug.apk`
 
-> 注意：`minSdk 26`，如果你的手表（如 OPPO Watch X3）系统低于 Android 8.0 需调低，但安卓表一般 ≥ 8.0。
+> `minSdk 26`（Android 8.0+）。安卓表一般 ≥ 8.0。
 
 ## 四、安装到手表
-手表开启「开发者选项 → ADB 调试」（部分机型需在手表设置里开"通过 WLAN/蓝牙调试"），或用 OPPO 健康 App 的侧载能力。最常见是 ADB 安装：
+手表开启「开发者选项 → ADB 调试」，或 OPPO 健康 App 侧载，或 ADB：
 ```bash
 adb install -r app-debug.apk
 ```
-若手表没有直接 ADB，可参考 WearBBS 的 ADB 教程（`https://wearbbs.cn/threads/adb.110/`）。
 
-## 五、前提回顾
-1. 手机：开 USB 调试，数据线连到跑桥接服务的机器（或按 README 用无线 adb）
-2. 桥接服务：`NET_API=http://127.0.0.1:3000 PORT=8770 node server.mjs` 已启动
-3. 手表与桥接机**同一局域网**
-4. 手机解锁、网易云在播放（通知栏有媒体控件）
+## 五、使用步骤
+1. 手机装好**手机端 App**并启动服务（见 `WatchRemotePhone/README.md`），手机打开网易云播放一首歌。
+2. 手表开蓝牙（默认就连着手机，无需额外操作；BLE 与蓝牙通话可共存）。
+3. 手表打开本 App → 点「连接手机 (蓝牙)」→ 首次会申请蓝牙权限，允许。
+4. 扫到手机端后自动连接，显示「已连接手机 ✓」即可控制。
 
-## 六、拿不到歌名/收藏失败怎么办
-- `/nowplaying` 依赖 `adb shell dumpsys media_session`，不同 ROM 格式不同；若解析不到：
-  - 收藏可改为「手表端扫码登录后直接用 WearMusic 的红心」（见 `WearMusic改造点清单.md` 的 `likeMusic`），或
-  - 在桥接服务里增强 `parseMediaSession()` 正则以匹配你的 ROM。
-- 收藏 `/cmd?action=like` 若返回 code!=200：cookie 失效，重新登录 NeteaseCloudMusicApi。
+## 六、常见问题
+- **扫不到手机**：确认手机端 App 已点「启动手表遥控服务」并出现常驻通知；确认手机蓝牙开着；两端版本一致。
+- **切歌没反应**：手机端「通知使用权」没开，或网易云没在播放。
+- **收藏失败**：手机端未配置 API 地址 / cookie，或 cookie 失效。
+- **手表连不上**：个别 ROM BLE 兼容性差，可重启两端蓝牙再试。
