@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 简单音符图标 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,30 L62,62 a10,10 0 1,1 -6,-9 L56,42 L42,46 L42,74 a10,10 0 1,1 -6,-9 L36,38 L62,30 Z" />
+</vector>
