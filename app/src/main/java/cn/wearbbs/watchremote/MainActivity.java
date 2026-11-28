@@ -1,5 +1,6 @@
 package cn.wearbbs.watchremote;
 
+import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -9,8 +10,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONObject;
 
@@ -26,8 +25,11 @@ import java.util.concurrent.Executors;
  * 实现对手机的 切歌 / 暂停 / 收藏，并显示手机当前播放的歌。
  *
  * 使用前：把 BRIDGE_BASE 改成跑 server.mjs 那台机器的内网地址。
+ *
+ * 说明：本 Activity 继承原生 android.app.Activity（不依赖 AppCompat 主题），
+ * 兼容各种手表 ROM，避免 Theme.AppCompat 启动崩溃。
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Activity {
 
     // ======== 改成你的桥接服务地址 ========
     private static final String BRIDGE_BASE = "http://192.168.1.50:8770";

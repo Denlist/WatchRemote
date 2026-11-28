@@ -10,7 +10,7 @@
     <application
         android:allowBackup="true"
         android:label="网易云遥控"
-        android:theme="@style/AppTheme"
+        android:theme="@android:style/Theme.DeviceDefault"
         android:usesCleartextTraffic="true">
 
         <activity

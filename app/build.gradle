@@ -10,8 +10,8 @@ android {
         applicationId "cn.wearbbs.watchremote"
         minSdk 26          // Wear OS 3 / OPPO Watch 等安卓表通常 >=26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
     }
 
     // 用工程自带的 debug.keystore 签名，保证换机构建安装一致
@@ -39,8 +39,7 @@ android {
     }
 }
 
+// 注意：本工程刻意不依赖 androidx.appcompat。
+// MainActivity 继承原生 android.app.Activity，避免 AppCompat 主题兼容问题导致手表启动崩溃。
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
-    implementation 'androidx.wear:wear:1.3.0'
 }
